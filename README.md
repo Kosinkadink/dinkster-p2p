@@ -1,9 +1,37 @@
 # dinkster-p2p
 
-`dinkster-p2p` isolates libtorrent in a child process owned by one Dinkster server
-and one AssetVault. The server launches it only while P2P downloading or
-seeding is enabled. A private Unix socket is used on POSIX systems; Windows
-uses authenticated loopback TCP.
+This is the optional peer-to-peer asset transfer component for
+[Dinkster](https://github.com/Kosinkadink/Dinkster). Start there to install
+the application. You do not need to launch this package yourself. One server
+manages a libtorrent child process for one AssetVault. Downloads and seeding
+are off by default and can be enabled independently. Check the network scope
+before enabling either: the default scope includes the Internet.
+
+## Check a local change
+
+Use Git, uv and CPython 3.12 or 3.13 on a [supported platform](#supported-runtimes).
+The assets and workers packages come from the matching core checkout. From
+a fresh clone of this repository, run the following in a POSIX shell. The
+[CI workflow](.github/workflows/ci.yml) supplies the tested core revision.
+
+```sh
+revision=$(awk '/^  DINKSTER_CORE_REVISION:/ {print $2}' .github/workflows/ci.yml)
+git clone --no-checkout --depth 1 https://github.com/Kosinkadink/Dinkster.git .dinkster
+git -C .dinkster fetch --depth 1 origin "$revision"
+git -C .dinkster checkout --detach FETCH_HEAD
+uv sync --project .dinkster --python 3.12 --locked --extra p2p
+uv pip install --python .dinkster/.venv --no-deps --no-sources --reinstall .
+.dinkster/.venv/bin/python -m pytest -q tests/test_p2p_artifact_smoke.py
+```
+
+The smoke test checks wheel metadata against the core lock, verifies disabled
+startup and uses loopback for the native session. It needs no model files or
+public peers. After editing this package, repeat the install and test commands.
+
+## How the host limits network access
+
+The server launches the sidecar only while downloading or seeding is enabled.
+It uses a private Unix socket on POSIX and authenticated loopback TCP on Windows.
 
 The sidecar owns the vault's `.p2p` lock and persistent session state. It
 accepts only closed, digest-bound download and seed leases from the host.
@@ -31,6 +59,8 @@ records a bounded status diagnostic without writing stderr or a log file.
 Unchanged policy retains ports; all-P2P pause removes listeners without
 replacing the session. Disabled startup performs no probes.
 
+## Reading transfer diagnostics
+
 `GET /api/p2p/status` exposes `sidecar.diagnostics` through the existing status
 permissions. It contains the latest 64 native peer, discovery-error, listener,
 and upload observations, at most 32 observed listener bindings, and 68 latest
@@ -53,6 +83,8 @@ are not the public transfer `uploadedBytes`, which also includes global totals.
 Global-only traffic can therefore leave both LAN fields at zero. Native and
 LAN samples can also differ in timing. Diagnostic collection does not query the
 global counter database or replace progress or accounting counters.
+
+## Provider grants and transfer settings
 
 Download-only leases expose no upload slots and stop on completion; continued
 announcement requires a current seed grant.
@@ -89,6 +121,8 @@ Constructing a disabled host manager creates no directory, process, socket,
 or peer port. The host launches one sidecar when either capability becomes true and stops it
 when both return to false. Runtime settings writes still require the ordinary
 server category grant and `settings:write` capability.
+
+## Storage, verification and recovery
 
 `stagingBudgetBytes` defaults to 64 GiB and limits aggregate P2P download
 reservations across LAN and Internet. Sparse holes still reserve their missing
@@ -132,6 +166,8 @@ second grant or receipt authority. State versions before 4 drop seed leases
 with legacy noncanonical grant IDs without discarding their activity records.
 Restored leases remain inactive until the host revalidates and regrants them.
 
+## Discovery and fallback
+
 The server advertises `_dinkster-p2p._tcp.local.` only while it has an active
 seed lease. Its HTTP endpoint accepts only
 `GET /dinkster-p2p/v1/mappings/{blake3-digest}` and returns exactly `version`, `digest`,
@@ -151,6 +187,8 @@ loopback TCP authenticated with a one-time 256-bit token inherited through the
 child environment. A vault lock rejects a second owner. Unexpected exits use
 at most three restarts in a 60-second window; the host HTTP server remains
 independent and reports the terminal failure through `/api/p2p/status`.
+
+## Supported runtimes
 
 The runtime artifact is pinned to `libtorrent==2.1.1`. Linux x86-64/AArch64,
 Windows AMD64, and macOS ARM64 wheels for CPython 3.12 and 3.13 are recorded
